@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Transfers &middot; DualKey{% endblock %}
+{% block main_class %}wide{% endblock %}
+{% block content %}
+  <h1>Transfers</h1>
+
+  {% if session.role == "initiator" %}
+    <p><a href="{{ url_for('transfer_new') }}">+ New transfer request</a></p>
+  {% endif %}
+
+  {% if transfers %}
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Amount</th>
+          <th>Recipient</th>
+          <th>Status</th>
+          {% if session.role != "initiator" %}<th>Initiator</th>{% endif %}
+          <th>Created</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for t in transfers %}
+          <tr>
+            <td><a href="{{ url_for('transfer_detail', transfer_id=t.id) }}">#{{ t.id }}</a></td>
+            <td>{{ "%.2f"|format(t.amount) }}</td>
+            <td>{{ t.recipient }}</td>
+            <td>{{ t.status }}</td>
+            {% if session.role != "initiator" %}<td>{{ t.initiator_name }}</td>{% endif %}
+            <td>{{ t.created_at }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="muted">No transfers to show yet.</p>
+  {% endif %}
+
+  <p class="muted"><a href="{{ url_for('dashboard') }}">Back to dashboard</a></p>
+{% endblock %}

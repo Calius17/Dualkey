@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Transfer #{{ transfer.id }} &middot; DualKey{% endblock %}
+{% block content %}
+  <h1>Transfer #{{ transfer.id }}</h1>
+
+  <dl>
+    <dt>Amount</dt><dd>{{ "%.2f"|format(transfer.amount) }}</dd>
+    <dt>Recipient</dt><dd>{{ transfer.recipient }}</dd>
+    <dt>Note</dt><dd>{{ transfer.note or "—" }}</dd>
+    <dt>Status</dt><dd>{{ transfer.status }}</dd>
+    <dt>Initiated by</dt><dd>{{ transfer.initiator_name }}</dd>
+    <dt>Created</dt><dd>{{ transfer.created_at }}</dd>
+  </dl>
+
+  <p class="muted"><a href="{{ url_for('transfer_list') }}">Back to transfers</a></p>
+{% endblock %}

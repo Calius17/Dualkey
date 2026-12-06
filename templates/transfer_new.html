@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}New transfer &middot; DualKey{% endblock %}
+{% block content %}
+  <h1>New transfer request</h1>
+
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+
+  <form method="post" action="{{ url_for('transfer_new') }}">
+    <label for="amount">Amount</label>
+    <input id="amount" name="amount" inputmode="decimal" value="{{ form.amount }}" required>
+
+    <label for="recipient">Recipient</label>
+    <input id="recipient" name="recipient" value="{{ form.recipient }}" required>
+
+    <label for="note">Note (optional)</label>
+    <input id="note" name="note" value="{{ form.note }}">
+
+    <button type="submit">Create transfer</button>
+  </form>
+
+  <p class="muted"><a href="{{ url_for('transfer_list') }}">Back to transfers</a></p>
+{% endblock %}

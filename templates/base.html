@@ -22,11 +22,15 @@
     dl { display: grid; grid-template-columns: auto 1fr; gap: .5rem 1rem; }
     dt { font-weight: 600; }
     dd { margin: 0; }
+    a { color: #1f3a5f; }
+    main.wide { max-width: 46rem; }
+    table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+    th, td { text-align: left; padding: .4rem .35rem; border-bottom: 1px solid #e4e7eb; }
   </style>
 </head>
 <body>
   <header><strong>DualKey</strong> &mdash; two-person approval (demo)</header>
-  <main>
+  <main class="{% block main_class %}{% endblock %}">
     {% block content %}{% endblock %}
   </main>
 </body>
