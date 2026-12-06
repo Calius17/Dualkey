@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}DualKey{% endblock %}</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background: #f4f6f8; color: #1f2933; }
+    header { background: #1f3a5f; color: #fff; padding: 1rem 1.5rem; }
+    header strong { letter-spacing: .04em; }
+    main { max-width: 28rem; margin: 3rem auto; background: #fff; padding: 1.5rem 2rem;
+           border-radius: .5rem; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+    h1 { font-size: 1.25rem; margin-top: 0; }
+    label { display: block; margin: 1rem 0 .25rem; font-weight: 600; }
+    input { width: 100%; box-sizing: border-box; padding: .5rem; border: 1px solid #cbd2d9;
+            border-radius: .25rem; font-size: 1rem; }
+    button { margin-top: 1.25rem; padding: .6rem 1rem; border: 0; border-radius: .25rem;
+             background: #1f3a5f; color: #fff; font-size: 1rem; cursor: pointer; }
+    .error { background: #fde8e8; border: 1px solid #f8b4b4; color: #9b1c1c;
+             padding: .6rem .75rem; border-radius: .25rem; margin-bottom: 1rem; }
+    .muted { color: #616e7c; font-size: .9rem; }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: .5rem 1rem; }
+    dt { font-weight: 600; }
+    dd { margin: 0; }
+  </style>
+</head>
+<body>
+  <header><strong>DualKey</strong> &mdash; two-person approval (demo)</header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>
