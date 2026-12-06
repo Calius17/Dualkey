@@ -8,6 +8,7 @@ from flask import (
 
 import auth
 import db
+import tokens
 import transfers
 
 # One generic message for every login failure (no user/password/TOTP hints).
@@ -104,6 +105,65 @@ def create_app(config=None):
         if transfer is None:
             abort(404)  # missing, or an initiator asking for someone else's
         return render_template("transfer_detail.html", transfer=transfer)
+
+    @app.route("/transfers/<int:transfer_id>/token", methods=["POST"])
+    @auth.role_required("approver")
+    def transfer_token(transfer_id):
+        """Issue a one-time approval token for the logged-in approver."""
+        user = current_user()
+        transfer = transfers.get_transfer(user, transfer_id)
+        if transfer is None:
+            abort(404)
+
+        ok, reason = transfers.check_can_approve(user, transfer)
+        if not ok:
+            return render_template(
+                "transfer_detail.html", transfer=transfer, error=reason
+            ), 400
+        if transfers.has_approved(user["id"], transfer_id):
+            return render_template(
+                "transfer_detail.html", transfer=transfer,
+                error="You have already approved this transfer.",
+            ), 400
+
+        token = tokens.issue_token(transfer_id, user["id"])
+        return render_template(
+            "transfer_detail.html", transfer=transfer, token=token
+        )
+
+    @app.route("/transfers/<int:transfer_id>/approve", methods=["POST"])
+    @auth.role_required("approver")
+    def transfer_approve(transfer_id):
+        """Redeem the approver's token, record the approval, maybe execute."""
+        user = current_user()
+        transfer = transfers.get_transfer(user, transfer_id)
+        if transfer is None:
+            abort(404)
+
+        ok, reason = transfers.check_can_approve(user, transfer)
+        if not ok:
+            return render_template(
+                "transfer_detail.html", transfer=transfer, error=reason
+            ), 400
+
+        try:
+            tokens.redeem_token(
+                request.form.get("token", ""), transfer_id, user["id"]
+            )
+        except tokens.TokenError as exc:
+            return render_template(
+                "transfer_detail.html", transfer=transfer,
+                error="Token rejected: %s." % exc.reason,
+            ), 400
+
+        if not transfers.record_approval(transfer_id, user["id"]):
+            return render_template(
+                "transfer_detail.html", transfer=transfer,
+                error="You have already approved this transfer.",
+            ), 400
+
+        transfers.maybe_execute(transfer_id)  # mock execution, status only
+        return redirect(url_for("transfer_detail", transfer_id=transfer_id))
 
     return app
 

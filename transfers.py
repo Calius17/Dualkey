@@ -1,6 +1,7 @@
 """Transfer creation, listing and the approval pre-check rules."""
 
 import math
+import sqlite3
 
 from db import get_db
 
@@ -84,3 +85,59 @@ def check_can_approve(user, transfer):
     if transfer["status"] != "pending":
         return False, "This transfer is no longer pending."
     return True, ""
+
+
+def has_approved(approver_id, transfer_id):
+    """True when this approver already signed this transfer."""
+    row = get_db().execute(
+        "SELECT 1 FROM approvals WHERE transfer_id = ? AND approver_id = ?",
+        (transfer_id, approver_id),
+    ).fetchone()
+    return row is not None
+
+
+def record_approval(transfer_id, approver_id):
+    """Store one approval. Returns False if it already exists (UNIQUE rule)."""
+    conn = get_db()
+    try:
+        conn.execute(
+            "INSERT INTO approvals (transfer_id, approver_id) VALUES (?, ?)",
+            (transfer_id, approver_id),
+        )
+        conn.commit()
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        return False
+    return True
+
+
+def maybe_execute(transfer_id):
+    """Mock-execute a transfer once two DIFFERENT approvers approved it.
+
+    A flagged transfer additionally needs callback_confirmed = 1.
+    "Execution" only flips the status column; no money moves.
+    """
+    conn = get_db()
+    transfer = conn.execute(
+        "SELECT * FROM transfers WHERE id = ?", (transfer_id,)
+    ).fetchone()
+    if transfer is None or transfer["status"] != "pending":
+        return False
+
+    count = conn.execute(
+        "SELECT COUNT(DISTINCT approver_id) AS n FROM approvals"
+        " WHERE transfer_id = ?",
+        (transfer_id,),
+    ).fetchone()["n"]
+
+    ready = count >= 2 and (
+        transfer["flagged"] == 0 or transfer["callback_confirmed"] == 1
+    )
+    if not ready:
+        return False
+
+    conn.execute(
+        "UPDATE transfers SET status = 'executed' WHERE id = ?", (transfer_id,)
+    )
+    conn.commit()
+    return True

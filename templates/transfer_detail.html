@@ -3,6 +3,8 @@
 {% block content %}
   <h1>Transfer #{{ transfer.id }}</h1>
 
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+
   <dl>
     <dt>Amount</dt><dd>{{ "%.2f"|format(transfer.amount) }}</dd>
     <dt>Recipient</dt><dd>{{ transfer.recipient }}</dd>
@@ -11,6 +13,28 @@
     <dt>Initiated by</dt><dd>{{ transfer.initiator_name }}</dd>
     <dt>Created</dt><dd>{{ transfer.created_at }}</dd>
   </dl>
+
+  {% if token %}
+    <p><strong>Approval token</strong> (single use, valid for 10 minutes):</p>
+    <p><code id="approval-token">{{ token }}</code></p>
+    <p class="muted">
+      Give this token to the approver. Every token works exactly once.
+    </p>
+  {% endif %}
+
+  {% if session.get('role') == 'approver' and transfer.status == 'pending' %}
+    <form method="post"
+          action="{{ url_for('transfer_token', transfer_id=transfer.id) }}">
+      <button type="submit">Get approval token</button>
+    </form>
+
+    <form method="post"
+          action="{{ url_for('transfer_approve', transfer_id=transfer.id) }}">
+      <label for="token">Approval token</label>
+      <input id="token" name="token" autocomplete="off" required>
+      <button type="submit">Approve transfer</button>
+    </form>
+  {% endif %}
 
   <p class="muted"><a href="{{ url_for('transfer_list') }}">Back to transfers</a></p>
 {% endblock %}
