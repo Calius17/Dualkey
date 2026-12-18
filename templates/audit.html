@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Audit log &middot; DualKey{% endblock %}
+{% block main_class %}wide{% endblock %}
+{% block content %}
+  <h1>Audit log</h1>
+
+  {% if ok %}
+    <p class="ok">Chain intact: every hash and link matches.</p>
+  {% else %}
+    <p class="error">
+      TAMPERING DETECTED: the chain breaks at row #{{ bad_id }}.
+    </p>
+  {% endif %}
+
+  {% if entries %}
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Time (UTC)</th>
+          <th>Actor</th>
+          <th>Action</th>
+          <th>Details</th>
+          <th>Hash</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for e in entries %}
+          <tr>
+            <td>{{ e.id }}</td>
+            <td>{{ e.ts }}</td>
+            <td>{{ e.actor or "—" }}</td>
+            <td>{{ e.action }}</td>
+            <td>{{ e.details or "" }}</td>
+            <td><code>{{ e.entry_hash[:12] }}&hellip;</code></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="muted">The audit log is empty.</p>
+  {% endif %}
+
+  <p class="muted"><a href="{{ url_for('dashboard') }}">Back to dashboard</a></p>
+{% endblock %}

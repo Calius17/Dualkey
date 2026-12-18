@@ -6,6 +6,7 @@ from flask import (
     Flask, abort, redirect, render_template, request, session, url_for,
 )
 
+import auditlog
 import auth
 import db
 import tokens
@@ -36,12 +37,18 @@ def create_app(config=None):
     @app.route("/login", methods=["GET", "POST"])
     def login():
         if request.method == "POST":
+            username = request.form.get("username", "").strip()
             user = auth.authenticate(
-                request.form.get("username", "").strip(),
+                username,
                 request.form.get("password", ""),
                 request.form.get("totp", ""),
             )
             if user is None:
+                # Log the attempt, never the password or the TOTP code.
+                auditlog.log_event(
+                    username or "(anonymous)", "login failure",
+                    "invalid username, password or TOTP code",
+                )
                 return render_template("login.html", error=LOGIN_ERROR), 401
 
             # Fresh session on login prevents session fixation.
@@ -49,13 +56,19 @@ def create_app(config=None):
             session["user_id"] = user["id"]
             session["username"] = user["username"]
             session["role"] = user["role"]
+            auditlog.log_event(
+                user["username"], "login success", "role=%s" % user["role"]
+            )
             return redirect(url_for("dashboard"))
 
         return render_template("login.html")
 
     @app.route("/logout", methods=["POST"])
     def logout():
+        username = session.get("username")
         session.clear()
+        if username:  # an anonymous logout is not an event
+            auditlog.log_event(username, "logout", "")
         return redirect(url_for("login"))
 
     @app.route("/")
@@ -85,10 +98,17 @@ def create_app(config=None):
 
         if request.method == "POST":
             form = {key: request.form.get(key, "") for key in form}
+            user = current_user()
             new_id, error = transfers.create_transfer(
-                current_user(), form["amount"], form["recipient"], form["note"]
+                user, form["amount"], form["recipient"], form["note"]
             )
             if error is None:
+                amount = transfers.parse_amount(form["amount"])
+                auditlog.log_event(
+                    user["username"], "transfer created",
+                    "transfer #%d: %.2f to %s"
+                    % (new_id, amount, form["recipient"].strip()),
+                )
                 return redirect(
                     url_for("transfer_detail", transfer_id=new_id)
                 )
@@ -127,6 +147,10 @@ def create_app(config=None):
             ), 400
 
         token = tokens.issue_token(transfer_id, user["id"])
+        # Log the event only: the token itself must never enter the log.
+        auditlog.log_event(
+            user["username"], "token issued", "transfer #%d" % transfer_id
+        )
         return render_template(
             "transfer_detail.html", transfer=transfer, token=token
         )
@@ -142,6 +166,7 @@ def create_app(config=None):
 
         ok, reason = transfers.check_can_approve(user, transfer)
         if not ok:
+            auditlog.log_event(user["username"], "approval rejected", reason)
             return render_template(
                 "transfer_detail.html", transfer=transfer, error=reason
             ), 400
@@ -151,19 +176,44 @@ def create_app(config=None):
                 request.form.get("token", ""), transfer_id, user["id"]
             )
         except tokens.TokenError as exc:
+            # Only the reason is logged; never the submitted token.
+            auditlog.log_event(
+                user["username"], "approval rejected",
+                "transfer #%d: token rejected (%s)" % (transfer_id, exc.reason),
+            )
             return render_template(
                 "transfer_detail.html", transfer=transfer,
                 error="Token rejected: %s." % exc.reason,
             ), 400
 
         if not transfers.record_approval(transfer_id, user["id"]):
+            auditlog.log_event(
+                user["username"], "approval rejected",
+                "transfer #%d: already approved" % transfer_id,
+            )
             return render_template(
                 "transfer_detail.html", transfer=transfer,
                 error="You have already approved this transfer.",
             ), 400
 
-        transfers.maybe_execute(transfer_id)  # mock execution, status only
+        auditlog.log_event(
+            user["username"], "approval submitted", "transfer #%d" % transfer_id
+        )
+
+        if transfers.maybe_execute(transfer_id):  # mock execution, status only
+            auditlog.log_event(
+                user["username"], "transfer executed", "transfer #%d" % transfer_id
+            )
         return redirect(url_for("transfer_detail", transfer_id=transfer_id))
+
+    @app.route("/audit")
+    @auth.role_required("admin")
+    def audit():
+        """Admin-only view of the audit log and its chain status."""
+        ok, bad_id = auditlog.verify_chain()
+        return render_template(
+            "audit.html", entries=auditlog.get_entries(), ok=ok, bad_id=bad_id
+        )
 
     return app
 
