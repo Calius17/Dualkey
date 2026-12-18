@@ -245,6 +245,47 @@ def test_frozen_system_blocks_callback(app, client):
     assert fetch_transfer(app, transfer_id)["callback_confirmed"] == 0
 
 
+def test_callback_on_unflagged_transfer_is_refused(app, client):
+    rahim = fetch_user(app, "rahim")
+    transfer_id = insert_transfer(app, rahim["id"], flagged=0)
+
+    login(client, app, "karim")
+    response = client.post(f"/transfers/{transfer_id}/callback")
+    assert response.status_code == 400
+    assert "flagged" in response.get_data(as_text=True).lower()
+    assert fetch_transfer(app, transfer_id)["callback_confirmed"] == 0
+
+
+def test_callback_on_executed_transfer_is_refused(app, client):
+    rahim = fetch_user(app, "rahim")
+    transfer_id = insert_transfer(
+        app, rahim["id"], flagged=1, status="executed"
+    )
+
+    login(client, app, "karim")
+    response = client.post(f"/transfers/{transfer_id}/callback")
+    assert response.status_code == 400
+    assert "pending" in response.get_data(as_text=True).lower()
+    assert fetch_transfer(app, transfer_id)["callback_confirmed"] == 0
+
+
+def test_callback_rechecks_role_from_database(app, client):
+    rahim = fetch_user(app, "rahim")
+    transfer_id = insert_transfer(app, rahim["id"], flagged=1)
+
+    login(client, app, "karim")  # session still says approver
+    with app.app_context():
+        conn = get_db()
+        conn.execute(
+            "UPDATE users SET role = 'initiator' WHERE username = 'karim'"
+        )
+        conn.commit()
+
+    response = client.post(f"/transfers/{transfer_id}/callback")
+    assert response.status_code == 403
+    assert fetch_transfer(app, transfer_id)["callback_confirmed"] == 0
+
+
 def test_detail_page_shows_flagged_reason_and_callback_button(app, client):
     rahim = fetch_user(app, "rahim")
     transfer_id = insert_transfer(

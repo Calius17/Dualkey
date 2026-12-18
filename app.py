@@ -255,6 +255,9 @@ def create_app(config=None):
     def transfer_callback(transfer_id):
         """Record call-back confirmation for a flagged transfer."""
         user = current_user()
+        # Re-check the role from the database, not only the session cookie.
+        if user is None or user["role"] != "approver":
+            abort(403)
         transfer = transfers.get_transfer(user, transfer_id)
         if transfer is None:
             abort(404)
@@ -264,6 +267,11 @@ def create_app(config=None):
                 "transfer_detail.html", transfer=transfer, error=FROZEN_ERROR
             ), 423
 
+        if not transfer["flagged"]:
+            return render_template(
+                "transfer_detail.html", transfer=transfer,
+                error="Call-back confirmation is only for flagged transfers.",
+            ), 400
         if user["id"] == transfer["initiator_id"]:
             return render_template(
                 "transfer_detail.html", transfer=transfer,
