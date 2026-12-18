@@ -16,6 +16,15 @@ SEED_USERS = [
     ("admin", "admin"),
 ]
 
+# Synthetic known recipients used by the advisory risk checker.
+KNOWN_RECIPIENTS = [
+    "Amina Trading",
+    "Blue Harbor Supplies",
+    "Cedar Office Rentals",
+    "Delta Utilities",
+    "Evergreen Logistics",
+]
+
 
 def seed(app=None):
     """Create the schema and any missing demo users. Returns (created, skipped)."""
@@ -39,6 +48,13 @@ def seed(app=None):
                  pyotp.random_base32()),
             )
             created.append(username)
+
+        # Seed the synthetic known recipients (safe to run repeatedly).
+        for name in KNOWN_RECIPIENTS:
+            conn.execute(
+                "INSERT OR IGNORE INTO known_recipients (name) VALUES (?)",
+                (name,),
+            )
         conn.commit()
 
     return created, skipped

@@ -3,12 +3,14 @@
 import os
 
 from flask import (
-    Flask, abort, redirect, render_template, request, session, url_for,
+    Flask, abort, current_app, redirect, render_template, request, session,
+    url_for,
 )
 
 import auditlog
 import auth
 import db
+import risk
 import tokens
 import transfers
 
@@ -36,6 +38,9 @@ def create_app(config=None):
         )
 
     app.teardown_appcontext(db.close_db)
+
+    # Train the advisory model once; failures are handled by the fail-safe.
+    risk.warm_up()
 
     @app.route("/login", methods=["GET", "POST"])
     def login():
@@ -120,7 +125,8 @@ def create_app(config=None):
                 ), 423
             user = current_user()
             new_id, error = transfers.create_transfer(
-                user, form["amount"], form["recipient"], form["note"]
+                user, form["amount"], form["recipient"], form["note"],
+                hour=current_app.config.get("RISK_HOUR"),  # test override
             )
             if error is None:
                 amount = transfers.parse_amount(form["amount"])
@@ -128,6 +134,14 @@ def create_app(config=None):
                     user["username"], "transfer created",
                     "transfer #%d: %.2f to %s"
                     % (new_id, amount, form["recipient"].strip()),
+                )
+                created = transfers.get_transfer(user, new_id)
+                auditlog.log_event(
+                    user["username"], "risk assessment",
+                    "transfer #%d: flagged=%d score=%.4f%s"
+                    % (new_id, created["flagged"], created["risk_score"],
+                       " reasons=" + created["flag_reason"]
+                       if created["flag_reason"] else ""),
                 )
                 return redirect(
                     url_for("transfer_detail", transfer_id=new_id)
@@ -231,6 +245,47 @@ def create_app(config=None):
         )
 
         if transfers.maybe_execute(transfer_id):  # mock execution, status only
+            auditlog.log_event(
+                user["username"], "transfer executed", "transfer #%d" % transfer_id
+            )
+        return redirect(url_for("transfer_detail", transfer_id=transfer_id))
+
+    @app.route("/transfers/<int:transfer_id>/callback", methods=["POST"])
+    @auth.role_required("approver")
+    def transfer_callback(transfer_id):
+        """Record call-back confirmation for a flagged transfer."""
+        user = current_user()
+        transfer = transfers.get_transfer(user, transfer_id)
+        if transfer is None:
+            abort(404)
+
+        if db.is_frozen():  # kill switch: no call-backs while frozen
+            return render_template(
+                "transfer_detail.html", transfer=transfer, error=FROZEN_ERROR
+            ), 423
+
+        if user["id"] == transfer["initiator_id"]:
+            return render_template(
+                "transfer_detail.html", transfer=transfer,
+                error="You cannot confirm a call-back for your own transfer.",
+            ), 400
+        if transfer["status"] != "pending":
+            return render_template(
+                "transfer_detail.html", transfer=transfer,
+                error="This transfer is no longer pending.",
+            ), 400
+        if transfer["callback_confirmed"]:
+            return render_template(
+                "transfer_detail.html", transfer=transfer,
+                error="Call-back already confirmed.",
+            ), 400
+
+        transfers.confirm_callback(transfer_id)
+        auditlog.log_event(
+            user["username"], "callback confirmed", "transfer #%d" % transfer_id
+        )
+
+        if transfers.maybe_execute(transfer_id):
             auditlog.log_event(
                 user["username"], "transfer executed", "transfer #%d" % transfer_id
             )

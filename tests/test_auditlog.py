@@ -59,8 +59,10 @@ def actions(app):
         ]
 
 
-def make_transfer(app, client, amount="50", recipient="Payee Alpha"):
-    """Log in as rahim, create a transfer and return its id."""
+def make_transfer(app, client, amount="4000", recipient="Amina Trading"):
+    """Log in as rahim, create a normal unflagged transfer and return its id."""
+    # Fixed daytime hour keeps the advisory risk check deterministic in tests.
+    app.config["RISK_HOUR"] = 10
     login(client, app, "rahim")
     client.post("/transfers/new", data={
         "amount": amount, "recipient": recipient, "note": "",

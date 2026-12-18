@@ -2,7 +2,9 @@
 
 import math
 import sqlite3
+from datetime import datetime, timezone
 
+import risk
 from db import get_db
 
 
@@ -17,11 +19,17 @@ def parse_amount(value):
     return amount
 
 
-def create_transfer(initiator, amount, recipient, note=""):
+def current_utc_hour():
+    """Current hour in UTC (separate helper so tests can override cleanly)."""
+    return datetime.now(timezone.utc).hour
+
+
+def create_transfer(initiator, amount, recipient, note="", hour=None):
     """Insert a new pending transfer. Returns (transfer_id, error).
 
     Only users with the initiator role may create transfers. The amount
     must be a positive number and the recipient must not be blank.
+    The advisory risk checker runs here; `hour` is an optional test override.
     """
     if initiator["role"] != "initiator":
         return None, "Only initiators can create transfers."
@@ -34,14 +42,45 @@ def create_transfer(initiator, amount, recipient, note=""):
     if not recipient:
         return None, "Recipient is required."
 
+    note = (note or "").strip()
     conn = get_db()
+    known = conn.execute(
+        "SELECT 1 FROM known_recipients WHERE name = ?", (recipient,)
+    ).fetchone() is not None
+    if hour is None:
+        hour = current_utc_hour()
+
+    try:
+        assessment = risk.score_transfer(amount_value, known, hour, note)
+    except Exception:
+        # Extra safety layer: the advisory checker must never break creation.
+        assessment = {
+            "score": 0.0, "flagged": True,
+            "reasons": ["risk checker unavailable"],
+        }
+
+    flag_reason = "; ".join(assessment["reasons"])
     cursor = conn.execute(
-        "INSERT INTO transfers (initiator_id, amount, recipient, note, status)"
-        " VALUES (?, ?, ?, ?, 'pending')",
-        (initiator["id"], amount_value, recipient, (note or "").strip()),
+        "INSERT INTO transfers (initiator_id, amount, recipient, note, status,"
+        " risk_score, flagged, flag_reason)"
+        " VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)",
+        (initiator["id"], amount_value, recipient, note,
+         assessment["score"], 1 if assessment["flagged"] else 0, flag_reason),
     )
     conn.commit()
     return cursor.lastrowid, None
+
+
+def confirm_callback(transfer_id):
+    """Mark a pending transfer's call-back as confirmed."""
+    conn = get_db()
+    cursor = conn.execute(
+        "UPDATE transfers SET callback_confirmed = 1"
+        " WHERE id = ? AND status = 'pending'",
+        (transfer_id,),
+    )
+    conn.commit()
+    return cursor.rowcount > 0
 
 
 def list_transfers(user):

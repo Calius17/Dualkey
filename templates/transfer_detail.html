@@ -12,7 +12,31 @@
     <dt>Status</dt><dd>{{ transfer.status }}</dd>
     <dt>Initiated by</dt><dd>{{ transfer.initiator_name }}</dd>
     <dt>Created</dt><dd>{{ transfer.created_at }}</dd>
+    <dt>Risk check</dt>
+    <dd>
+      {% if transfer.flagged %}
+        <strong>Flagged</strong>
+        {% if transfer.flag_reason %} &mdash; {{ transfer.flag_reason }}{% endif %}
+      {% else %}
+        Not flagged
+      {% endif %}
+      {% if transfer.risk_score is not none %}
+        <span class="muted">(score {{ "%.3f"|format(transfer.risk_score) }})</span>
+      {% endif %}
+    </dd>
+    <dt>Call-back</dt>
+    <dd>{{ "Confirmed" if transfer.callback_confirmed else "Not confirmed" }}</dd>
   </dl>
+
+  {% if transfer.flagged and not transfer.callback_confirmed
+        and transfer.status == 'pending'
+        and session.get('role') == 'approver'
+        and session.get('user_id') != transfer.initiator_id %}
+    <form method="post"
+          action="{{ url_for('transfer_callback', transfer_id=transfer.id) }}">
+      <button type="submit">Confirm call-back</button>
+    </form>
+  {% endif %}
 
   {% if token %}
     <p><strong>Approval token</strong> (single use, valid for 10 minutes):</p>
