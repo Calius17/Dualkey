@@ -239,6 +239,26 @@ def test_same_approver_cannot_approve_twice(app, client):
     assert approval_count(app, transfer_id) == 1
 
 
+def test_same_approver_second_valid_token_is_rejected(app, client):
+    rahim = fetch_user(app, "rahim")
+    transfer_id = insert_transfer(app, rahim["id"])
+
+    token = request_token(client, app, "karim", transfer_id)
+    assert client.post(
+        f"/transfers/{transfer_id}/approve", data={"token": token}
+    ).status_code == 302
+    assert approval_count(app, transfer_id) == 1
+
+    # Issue another valid token directly for the same approver.
+    second_token = issue(app, transfer_id, fetch_user(app, "karim")["id"])
+    second = client.post(
+        f"/transfers/{transfer_id}/approve", data={"token": second_token}
+    )
+    assert second.status_code == 400
+    assert "already approved" in second.get_data(as_text=True).lower()
+    assert approval_count(app, transfer_id) == 1
+
+
 def test_one_approval_leaves_the_transfer_pending(app, client):
     rahim = fetch_user(app, "rahim")
     transfer_id = insert_transfer(app, rahim["id"])
@@ -280,3 +300,10 @@ def test_flagged_transfer_waits_for_callback_confirmation(app, client):
     # Two approvals, but the flag still blocks execution.
     assert approval_count(app, transfer_id) == 2
     assert fetch_transfer(app, transfer_id)["status"] == "pending"
+
+    # Confirming the call-back unblocks execution.
+    callback = client.post(f"/transfers/{transfer_id}/callback")
+    assert callback.status_code == 302
+    transfer = fetch_transfer(app, transfer_id)
+    assert transfer["callback_confirmed"] == 1
+    assert transfer["status"] == "executed"
