@@ -15,6 +15,9 @@ import transfers
 # One generic message for every login failure (no user/password/TOTP hints).
 LOGIN_ERROR = "Login failed. Check your username, password and TOTP code."
 
+# Message returned with HTTP 423 while the admin kill switch is engaged.
+FROZEN_ERROR = "The system is frozen by an administrator. This action is disabled."
+
 
 def create_app(config=None):
     """Build the app. A passed-in config overrides environment defaults."""
@@ -74,7 +77,20 @@ def create_app(config=None):
     @app.route("/")
     @auth.login_required
     def dashboard():
-        return render_template("dashboard.html")
+        return render_template("dashboard.html", frozen=db.is_frozen())
+
+    @app.route("/admin/freeze", methods=["POST"])
+    @auth.role_required("admin")
+    def admin_freeze():
+        """Toggle the kill switch; only admins reach this route."""
+        frozen = not db.is_frozen()
+        db.set_frozen(frozen)
+        auditlog.log_event(
+            session["username"],
+            "system frozen" if frozen else "system unfrozen",
+            "frozen=%d" % (1 if frozen else 0),
+        )
+        return redirect(url_for("dashboard"))
 
     def current_user():
         """The logged-in user row (routes below require an active session)."""
@@ -98,6 +114,10 @@ def create_app(config=None):
 
         if request.method == "POST":
             form = {key: request.form.get(key, "") for key in form}
+            if db.is_frozen():  # kill switch: no new transfers while frozen
+                return render_template(
+                    "transfer_new.html", form=form, error=FROZEN_ERROR
+                ), 423
             user = current_user()
             new_id, error = transfers.create_transfer(
                 user, form["amount"], form["recipient"], form["note"]
@@ -135,6 +155,11 @@ def create_app(config=None):
         if transfer is None:
             abort(404)
 
+        if db.is_frozen():  # kill switch: no token requests while frozen
+            return render_template(
+                "transfer_detail.html", transfer=transfer, error=FROZEN_ERROR
+            ), 423
+
         ok, reason = transfers.check_can_approve(user, transfer)
         if not ok:
             return render_template(
@@ -163,6 +188,11 @@ def create_app(config=None):
         transfer = transfers.get_transfer(user, transfer_id)
         if transfer is None:
             abort(404)
+
+        if db.is_frozen():  # kill switch: no approvals while frozen
+            return render_template(
+                "transfer_detail.html", transfer=transfer, error=FROZEN_ERROR
+            ), 423
 
         ok, reason = transfers.check_can_approve(user, transfer)
         if not ok:

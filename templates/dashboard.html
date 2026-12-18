@@ -6,7 +6,13 @@
   <dl>
     <dt>Username</dt><dd>{{ session.username }}</dd>
     <dt>Role</dt><dd>{{ session.role }}</dd>
+    <dt>Kill switch</dt>
+    <dd>{{ "FROZEN" if frozen else "NOT FROZEN" }}</dd>
   </dl>
+
+  {% if frozen %}
+    <p class="error">The system is frozen. New transfers, tokens and approvals are blocked.</p>
+  {% endif %}
 
   <p><a href="{{ url_for('transfer_list') }}">View transfers</a></p>
   {% if session.role == "initiator" %}
@@ -14,6 +20,11 @@
   {% endif %}
   {% if session.role == "admin" %}
     <p><a href="{{ url_for('audit') }}">View audit log</a></p>
+    <form method="post" action="{{ url_for('admin_freeze') }}">
+      <button type="submit">
+        {{ "Unfreeze system" if frozen else "Freeze system" }}
+      </button>
+    </form>
   {% endif %}
 
   <form method="post" action="{{ url_for('logout') }}">

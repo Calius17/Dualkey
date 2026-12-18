@@ -59,6 +59,9 @@ CREATE TABLE IF NOT EXISTS settings (
 CREATE TABLE IF NOT EXISTS known_recipients (
     name TEXT PRIMARY KEY
 );
+
+-- Kill switch is off by default ("0"); INSERT OR IGNORE keeps any existing value.
+INSERT OR IGNORE INTO settings (key, value) VALUES ('frozen', '0');
 """
 
 
@@ -82,4 +85,23 @@ def init_db():
     """Create every table if it does not exist yet."""
     conn = get_db()
     conn.executescript(SCHEMA)
+    conn.commit()
+
+
+def is_frozen():
+    """True when the admin kill switch is engaged (missing row = not frozen)."""
+    row = get_db().execute(
+        "SELECT value FROM settings WHERE key = 'frozen'"
+    ).fetchone()
+    return row is not None and row["value"] == "1"
+
+
+def set_frozen(frozen):
+    """Store the kill switch as "1" (frozen) or "0" (normal)."""
+    conn = get_db()
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES ('frozen', ?)"
+        " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        ("1" if frozen else "0",),
+    )
     conn.commit()
