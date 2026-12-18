@@ -39,6 +39,17 @@ def create_app(config=None):
 
     app.teardown_appcontext(db.close_db)
 
+    @app.before_request
+    def csrf_protect():
+        """Validate every POST against the session CSRF token."""
+        if request.method == "POST":
+            auth.check_csrf()
+        auth.ensure_csrf_token()
+
+    @app.context_processor
+    def inject_csrf_token():
+        return {"csrf_token": auth.ensure_csrf_token()}
+
     # Train the advisory model once; failures are handled by the fail-safe.
     risk.warm_up()
 

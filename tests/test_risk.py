@@ -14,6 +14,21 @@ from db import get_db
 PASSWORD = "Demo-pass-123"
 
 
+def csrf_token(client):
+    """Return the client's current CSRF token (creating a session if needed)."""
+    client.get("/login")
+    with client.session_transaction() as sess:
+        return sess["csrf_token"]
+
+
+def post(client, url, data=None, **kwargs):
+    """POST with the session's CSRF token included."""
+    payload = dict(data or {})
+    payload["csrf_token"] = csrf_token(client)
+    return client.post(url, data=payload, **kwargs)
+
+
+
 # --- helpers ---------------------------------------------------------------
 
 def login(client, app, username):
@@ -23,7 +38,7 @@ def login(client, app, username):
             "SELECT totp_secret FROM users WHERE username = ?", (username,)
         ).fetchone()
     code = pyotp.TOTP(row["totp_secret"]).now()
-    return client.post("/login", data={
+    return post(client, "/login", data={
         "username": username, "password": PASSWORD, "totp": code,
     })
 
@@ -63,10 +78,10 @@ def fetch_transfer(app, transfer_id):
 def approve(client, app, username, transfer_id):
     """Log in as an approver, request a token and submit the approval."""
     login(client, app, username)
-    page = client.post(f"/transfers/{transfer_id}/token").get_data(as_text=True)
+    page = post(client, f"/transfers/{transfer_id}/token").get_data(as_text=True)
     match = re.search(r'<code id="approval-token">([^<]+)</code>', page)
     assert match, "no approval token issued"
-    return client.post(
+    return post(client, 
         f"/transfers/{transfer_id}/approve", data={"token": match.group(1)}
     )
 
@@ -158,7 +173,7 @@ def test_create_transfer_scores_and_stores_risk_with_hour_override(app):
 
 def test_transfer_creation_logs_risk_result(app, client):
     login(client, app, "rahim")
-    response = client.post("/transfers/new", data={
+    response = post(client, "/transfers/new", data={
         "amount": "4000", "recipient": "Amina Trading", "note": "Invoice 7",
     })
     assert response.status_code == 302
@@ -185,7 +200,7 @@ def test_flagged_transfer_needs_callback_after_two_approvals(app, client):
     assert transfer["status"] == "pending"  # two approvals, no call-back yet
 
     login(client, app, "karim")
-    response = client.post(f"/transfers/{transfer_id}/callback")
+    response = post(client, f"/transfers/{transfer_id}/callback")
     assert response.status_code == 302
     transfer = fetch_transfer(app, transfer_id)
     assert transfer["callback_confirmed"] == 1
@@ -209,7 +224,7 @@ def test_initiator_cannot_confirm_callback(app, client):
     transfer_id = insert_transfer(app, rahim["id"], flagged=1)
 
     login(client, app, "rahim")  # initiator role: not an approver
-    response = client.post(f"/transfers/{transfer_id}/callback")
+    response = post(client, f"/transfers/{transfer_id}/callback")
     assert response.status_code == 403
     assert fetch_transfer(app, transfer_id)["callback_confirmed"] == 0
 
@@ -217,7 +232,7 @@ def test_initiator_cannot_confirm_callback(app, client):
     karim = fetch_user(app, "karim")
     own_id = insert_transfer(app, karim["id"], flagged=1)
     login(client, app, "karim")
-    response = client.post(f"/transfers/{own_id}/callback")
+    response = post(client, f"/transfers/{own_id}/callback")
     assert response.status_code == 400
     assert fetch_transfer(app, own_id)["callback_confirmed"] == 0
 
@@ -227,7 +242,7 @@ def test_non_approver_cannot_confirm_callback(app, client):
     transfer_id = insert_transfer(app, rahim["id"], flagged=1)
 
     login(client, app, "admin")  # admin is not an approver
-    response = client.post(f"/transfers/{transfer_id}/callback")
+    response = post(client, f"/transfers/{transfer_id}/callback")
     assert response.status_code == 403
     assert fetch_transfer(app, transfer_id)["callback_confirmed"] == 0
 
@@ -239,7 +254,7 @@ def test_frozen_system_blocks_callback(app, client):
         db.set_frozen(True)
 
     login(client, app, "karim")
-    response = client.post(f"/transfers/{transfer_id}/callback")
+    response = post(client, f"/transfers/{transfer_id}/callback")
     assert response.status_code == 423
     assert FROZEN_ERROR in response.get_data(as_text=True)
     assert fetch_transfer(app, transfer_id)["callback_confirmed"] == 0
@@ -250,7 +265,7 @@ def test_callback_on_unflagged_transfer_is_refused(app, client):
     transfer_id = insert_transfer(app, rahim["id"], flagged=0)
 
     login(client, app, "karim")
-    response = client.post(f"/transfers/{transfer_id}/callback")
+    response = post(client, f"/transfers/{transfer_id}/callback")
     assert response.status_code == 400
     assert "flagged" in response.get_data(as_text=True).lower()
     assert fetch_transfer(app, transfer_id)["callback_confirmed"] == 0
@@ -263,7 +278,7 @@ def test_callback_on_executed_transfer_is_refused(app, client):
     )
 
     login(client, app, "karim")
-    response = client.post(f"/transfers/{transfer_id}/callback")
+    response = post(client, f"/transfers/{transfer_id}/callback")
     assert response.status_code == 400
     assert "pending" in response.get_data(as_text=True).lower()
     assert fetch_transfer(app, transfer_id)["callback_confirmed"] == 0
@@ -281,7 +296,7 @@ def test_callback_rechecks_role_from_database(app, client):
         )
         conn.commit()
 
-    response = client.post(f"/transfers/{transfer_id}/callback")
+    response = post(client, f"/transfers/{transfer_id}/callback")
     assert response.status_code == 403
     assert fetch_transfer(app, transfer_id)["callback_confirmed"] == 0
 

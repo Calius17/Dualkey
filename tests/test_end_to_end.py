@@ -10,6 +10,21 @@ from db import get_db
 PASSWORD = "Demo-pass-123"
 
 
+def csrf_token(client):
+    """Return the client's current CSRF token (creating a session if needed)."""
+    client.get("/login")
+    with client.session_transaction() as sess:
+        return sess["csrf_token"]
+
+
+def post(client, url, data=None, **kwargs):
+    """POST with the session's CSRF token included."""
+    payload = dict(data or {})
+    payload["csrf_token"] = csrf_token(client)
+    return client.post(url, data=payload, **kwargs)
+
+
+
 # --- helpers ---------------------------------------------------------------
 
 def login(client, app, username):
@@ -19,7 +34,7 @@ def login(client, app, username):
             "SELECT totp_secret FROM users WHERE username = ?", (username,)
         ).fetchone()
     code = pyotp.TOTP(row["totp_secret"]).now()
-    return client.post("/login", data={
+    return post(client, "/login", data={
         "username": username, "password": PASSWORD, "totp": code,
     })
 
@@ -27,7 +42,7 @@ def login(client, app, username):
 def request_token(client, app, username, transfer_id):
     """Log in as an approver, request a token and return the shown text."""
     login(client, app, username)
-    response = client.post(f"/transfers/{transfer_id}/token")
+    response = post(client, f"/transfers/{transfer_id}/token")
     assert response.status_code == 200
     match = re.search(
         r'<code id="approval-token">([^<]+)</code>',
@@ -39,7 +54,7 @@ def request_token(client, app, username, transfer_id):
 
 def approve(client, transfer_id, token):
     """Submit an approval token for a transfer."""
-    return client.post(
+    return post(client, 
         f"/transfers/{transfer_id}/approve", data={"token": token}
     )
 
@@ -68,7 +83,7 @@ def approver_names(app, transfer_id):
 def create_transfer(client, app, username, amount, recipient, note):
     """Log in as the initiator, create a transfer, return its id."""
     login(client, app, username)
-    response = client.post("/transfers/new", data={
+    response = post(client, "/transfers/new", data={
         "amount": amount, "recipient": recipient, "note": note,
     })
     assert response.status_code == 302
@@ -130,7 +145,7 @@ def test_flagged_attack_transfer_flow(app, client):
     assert "don't tell" in reason
 
     # Rahim is an initiator: he cannot get a token or approve his own transfer.
-    assert client.post(f"/transfers/{transfer_id}/token").status_code == 403
+    assert post(client, f"/transfers/{transfer_id}/token").status_code == 403
     response = approve(client, transfer_id, "anything")
     assert response.status_code == 403
     assert approver_names(app, transfer_id) == []
@@ -158,7 +173,7 @@ def test_flagged_attack_transfer_flow(app, client):
 
     # An approver confirms the call-back: now two approvals + call-back = execute.
     login(client, app, "karim")
-    assert client.post(f"/transfers/{transfer_id}/callback").status_code == 302
+    assert post(client, f"/transfers/{transfer_id}/callback").status_code == 302
     transfer = fetch_transfer(app, transfer_id)
     assert transfer["callback_confirmed"] == 1
     assert transfer["status"] == "executed"

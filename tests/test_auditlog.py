@@ -11,6 +11,21 @@ from db import get_db
 PASSWORD = "Demo-pass-123"
 
 
+def csrf_token(client):
+    """Return the client's current CSRF token (creating a session if needed)."""
+    client.get("/login")
+    with client.session_transaction() as sess:
+        return sess["csrf_token"]
+
+
+def post(client, url, data=None, **kwargs):
+    """POST with the session's CSRF token included."""
+    payload = dict(data or {})
+    payload["csrf_token"] = csrf_token(client)
+    return client.post(url, data=payload, **kwargs)
+
+
+
 # --- helpers ---------------------------------------------------------------
 
 def current_code(app, username):
@@ -23,7 +38,7 @@ def current_code(app, username):
 
 
 def login(client, app, username):
-    return client.post("/login", data={
+    return post(client, "/login", data={
         "username": username,
         "password": PASSWORD,
         "totp": current_code(app, username),
@@ -64,10 +79,10 @@ def make_transfer(app, client, amount="4000", recipient="Amina Trading"):
     # Fixed daytime hour keeps the advisory risk check deterministic in tests.
     app.config["RISK_HOUR"] = 10
     login(client, app, "rahim")
-    client.post("/transfers/new", data={
+    post(client, "/transfers/new", data={
         "amount": amount, "recipient": recipient, "note": "",
     })
-    client.post("/logout")
+    post(client, "/logout")
     with app.app_context():
         return get_db().execute(
             "SELECT id FROM transfers ORDER BY id DESC LIMIT 1"
@@ -76,7 +91,7 @@ def make_transfer(app, client, amount="4000", recipient="Amina Trading"):
 
 def get_token(client, transfer_id):
     """Ask for an approval token and pull it out of the returned page."""
-    page = client.post(f"/transfers/{transfer_id}/token").get_data(as_text=True)
+    page = post(client, f"/transfers/{transfer_id}/token").get_data(as_text=True)
     match = re.search(r'id="approval-token">([^<]+)<', page)
     assert match, "approval token not found on the page"
     return match.group(1)
@@ -150,7 +165,7 @@ def test_entry_hash_matches_the_documented_formula(app):
 
 def test_login_success_and_logout_are_logged(app, client):
     login(client, app, "rahim")
-    client.post("/logout")
+    post(client, "/logout")
 
     recorded = actions(app)
     assert "login success" in recorded
@@ -161,7 +176,7 @@ def test_login_success_and_logout_are_logged(app, client):
 def test_login_failure_is_logged_without_the_code(app, client):
     real = current_code(app, "rahim")
     wrong = "000000" if real != "000000" else "111111"
-    client.post("/login", data={
+    post(client, "/login", data={
         "username": "rahim", "password": PASSWORD, "totp": wrong,
     })
 
@@ -179,10 +194,10 @@ def test_approval_flow_is_logged_end_to_end(app, client):
     for approver in ("karim", "salma"):
         login(client, app, approver)
         token = get_token(client, transfer_id)
-        client.post(
+        post(client, 
             f"/transfers/{transfer_id}/approve", data={"token": token}
         )
-        client.post("/logout")
+        post(client, "/logout")
 
     recorded = actions(app)
     assert "transfer created" in recorded
@@ -201,7 +216,7 @@ def test_approval_flow_is_logged_end_to_end(app, client):
 def test_rejected_token_is_logged_but_not_stored(app, client):
     transfer_id = make_transfer(app, client)
     login(client, app, "karim")
-    client.post(
+    post(client, 
         f"/transfers/{transfer_id}/approve",
         data={"token": "not-a-real-token"},
     )
@@ -220,7 +235,7 @@ def test_audit_page_is_admin_only(app, client):
     login(client, app, "karim")
     assert client.get("/audit").status_code == 403
 
-    client.post("/logout")
+    post(client, "/logout")
     login(client, app, "admin")
     response = client.get("/audit")
     assert response.status_code == 200

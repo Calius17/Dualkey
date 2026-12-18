@@ -1,12 +1,33 @@
 """Passwords, TOTP checks and access-control decorators."""
 
+import hmac
+import secrets
 from functools import wraps
 
 import pyotp
-from flask import abort, redirect, session, url_for
+from flask import abort, redirect, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from db import get_db
+
+CSRF_FIELD = "csrf_token"
+
+
+def ensure_csrf_token():
+    """Store a random CSRF token in the session and return it."""
+    if CSRF_FIELD not in session:
+        session[CSRF_FIELD] = secrets.token_urlsafe(32)
+    return session[CSRF_FIELD]
+
+
+def check_csrf():
+    """Abort with HTTP 400 if a POST does not carry the session CSRF token."""
+    expected = session.get(CSRF_FIELD)
+    submitted = request.form.get(CSRF_FIELD, "")
+    if not expected or not submitted or not hmac.compare_digest(
+        str(expected), str(submitted)
+    ):
+        abort(400)
 
 
 def hash_password(password):

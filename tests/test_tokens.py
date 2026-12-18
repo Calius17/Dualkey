@@ -14,6 +14,21 @@ from db import get_db
 PASSWORD = "Demo-pass-123"
 
 
+def csrf_token(client):
+    """Return the client's current CSRF token (creating a session if needed)."""
+    client.get("/login")
+    with client.session_transaction() as sess:
+        return sess["csrf_token"]
+
+
+def post(client, url, data=None, **kwargs):
+    """POST with the session's CSRF token included."""
+    payload = dict(data or {})
+    payload["csrf_token"] = csrf_token(client)
+    return client.post(url, data=payload, **kwargs)
+
+
+
 # --- helpers ---------------------------------------------------------------
 
 def login(client, app, username):
@@ -23,7 +38,7 @@ def login(client, app, username):
             "SELECT totp_secret FROM users WHERE username = ?", (username,)
         ).fetchone()
     code = pyotp.TOTP(row["totp_secret"]).now()
-    return client.post("/login", data={
+    return post(client, "/login", data={
         "username": username, "password": PASSWORD, "totp": code,
     })
 
@@ -99,7 +114,7 @@ def redeem(app, token, transfer_id, approver_id):
 def request_token(client, app, username, transfer_id):
     """Log in, ask the token route for a token, return the token text."""
     login(client, app, username)
-    response = client.post(f"/transfers/{transfer_id}/token")
+    response = post(client, f"/transfers/{transfer_id}/token")
     assert response.status_code == 200
     match = re.search(
         r'<code id="approval-token">([^<]+)</code>',
@@ -191,7 +206,7 @@ def test_token_route_shows_the_token(app, client):
     transfer_id = insert_transfer(app, rahim["id"])
 
     login(client, app, "karim")
-    response = client.post(f"/transfers/{transfer_id}/token")
+    response = post(client, f"/transfers/{transfer_id}/token")
 
     assert response.status_code == 200
     page = response.get_data(as_text=True)
@@ -204,7 +219,7 @@ def test_initiator_cannot_get_a_token(app, client):
     transfer_id = insert_transfer(app, rahim["id"])
 
     login(client, app, "rahim")
-    assert client.post(f"/transfers/{transfer_id}/token").status_code == 403
+    assert post(client, f"/transfers/{transfer_id}/token").status_code == 403
 
 
 def test_token_issued_to_karim_cannot_be_used_by_salma(app, client):
@@ -214,7 +229,7 @@ def test_token_issued_to_karim_cannot_be_used_by_salma(app, client):
     karim_token = request_token(client, app, "karim", transfer_id)
     login(client, app, "salma")  # different approver, same token
 
-    response = client.post(
+    response = post(client, 
         f"/transfers/{transfer_id}/approve", data={"token": karim_token}
     )
     assert response.status_code == 400
@@ -227,14 +242,14 @@ def test_same_approver_cannot_approve_twice(app, client):
     transfer_id = insert_transfer(app, rahim["id"])
 
     token = request_token(client, app, "karim", transfer_id)
-    response = client.post(
+    response = post(client, 
         f"/transfers/{transfer_id}/approve", data={"token": token}
     )
     assert response.status_code == 302
     assert approval_count(app, transfer_id) == 1
 
     # Asking for a second token is refused.
-    again = client.post(f"/transfers/{transfer_id}/token")
+    again = post(client, f"/transfers/{transfer_id}/token")
     assert again.status_code == 400
     assert approval_count(app, transfer_id) == 1
 
@@ -244,14 +259,14 @@ def test_same_approver_second_valid_token_is_rejected(app, client):
     transfer_id = insert_transfer(app, rahim["id"])
 
     token = request_token(client, app, "karim", transfer_id)
-    assert client.post(
+    assert post(client, 
         f"/transfers/{transfer_id}/approve", data={"token": token}
     ).status_code == 302
     assert approval_count(app, transfer_id) == 1
 
     # Issue another valid token directly for the same approver.
     second_token = issue(app, transfer_id, fetch_user(app, "karim")["id"])
-    second = client.post(
+    second = post(client, 
         f"/transfers/{transfer_id}/approve", data={"token": second_token}
     )
     assert second.status_code == 400
@@ -264,7 +279,7 @@ def test_one_approval_leaves_the_transfer_pending(app, client):
     transfer_id = insert_transfer(app, rahim["id"])
 
     token = request_token(client, app, "karim", transfer_id)
-    client.post(f"/transfers/{transfer_id}/approve", data={"token": token})
+    post(client, f"/transfers/{transfer_id}/approve", data={"token": token})
 
     assert approval_count(app, transfer_id) == 1
     assert fetch_transfer(app, transfer_id)["status"] == "pending"
@@ -275,12 +290,12 @@ def test_two_different_approvals_execute_the_transfer(app, client):
     transfer_id = insert_transfer(app, rahim["id"])
 
     karim_token = request_token(client, app, "karim", transfer_id)
-    assert client.post(
+    assert post(client, 
         f"/transfers/{transfer_id}/approve", data={"token": karim_token}
     ).status_code == 302
 
     salma_token = request_token(client, app, "salma", transfer_id)
-    assert client.post(
+    assert post(client, 
         f"/transfers/{transfer_id}/approve", data={"token": salma_token}
     ).status_code == 302
 
@@ -293,16 +308,16 @@ def test_flagged_transfer_waits_for_callback_confirmation(app, client):
     transfer_id = insert_transfer(app, rahim["id"], flagged=1)
 
     token = request_token(client, app, "karim", transfer_id)
-    client.post(f"/transfers/{transfer_id}/approve", data={"token": token})
+    post(client, f"/transfers/{transfer_id}/approve", data={"token": token})
     token = request_token(client, app, "salma", transfer_id)
-    client.post(f"/transfers/{transfer_id}/approve", data={"token": token})
+    post(client, f"/transfers/{transfer_id}/approve", data={"token": token})
 
     # Two approvals, but the flag still blocks execution.
     assert approval_count(app, transfer_id) == 2
     assert fetch_transfer(app, transfer_id)["status"] == "pending"
 
     # Confirming the call-back unblocks execution.
-    callback = client.post(f"/transfers/{transfer_id}/callback")
+    callback = post(client, f"/transfers/{transfer_id}/callback")
     assert callback.status_code == 302
     transfer = fetch_transfer(app, transfer_id)
     assert transfer["callback_confirmed"] == 1

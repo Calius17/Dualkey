@@ -34,6 +34,7 @@
         and session.get('user_id') != transfer.initiator_id %}
     <form method="post"
           action="{{ url_for('transfer_callback', transfer_id=transfer.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit">Confirm call-back</button>
     </form>
   {% endif %}
@@ -49,11 +50,13 @@
   {% if session.get('role') == 'approver' and transfer.status == 'pending' %}
     <form method="post"
           action="{{ url_for('transfer_token', transfer_id=transfer.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit">Get approval token</button>
     </form>
 
     <form method="post"
           action="{{ url_for('transfer_approve', transfer_id=transfer.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label for="token">Approval token</label>
       <input id="token" name="token" autocomplete="off" required>
       <button type="submit">Approve transfer</button>

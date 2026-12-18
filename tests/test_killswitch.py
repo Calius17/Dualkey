@@ -12,6 +12,21 @@ from db import get_db
 PASSWORD = "Demo-pass-123"
 
 
+def csrf_token(client):
+    """Return the client's current CSRF token (creating a session if needed)."""
+    client.get("/login")
+    with client.session_transaction() as sess:
+        return sess["csrf_token"]
+
+
+def post(client, url, data=None, **kwargs):
+    """POST with the session's CSRF token included."""
+    payload = dict(data or {})
+    payload["csrf_token"] = csrf_token(client)
+    return client.post(url, data=payload, **kwargs)
+
+
+
 # --- helpers ---------------------------------------------------------------
 
 def login(client, app, username):
@@ -21,7 +36,7 @@ def login(client, app, username):
             "SELECT totp_secret FROM users WHERE username = ?", (username,)
         ).fetchone()
     code = pyotp.TOTP(row["totp_secret"]).now()
-    return client.post("/login", data={
+    return post(client, "/login", data={
         "username": username, "password": PASSWORD, "totp": code,
     })
 
@@ -104,7 +119,7 @@ def test_dashboard_shows_state_to_everyone_but_toggle_only_to_admins(app, client
         assert "Kill switch" in page
         assert "NOT FROZEN" in page
         assert "/admin/freeze" not in page  # no toggle button for non-admins
-        client.post("/logout")
+        post(client, "/logout")
 
     login(client, app, "admin")
     page = client.get("/").get_data(as_text=True)
@@ -118,22 +133,22 @@ def test_dashboard_shows_state_to_everyone_but_toggle_only_to_admins(app, client
 def test_only_an_admin_can_toggle_and_non_admins_are_refused(app, client):
     for username in ("rahim", "karim"):
         login(client, app, username)
-        response = client.post("/admin/freeze")
+        response = post(client, "/admin/freeze")
         assert response.status_code == 403
         assert is_frozen(app) is False
-        client.post("/logout")
+        post(client, "/logout")
 
     # A non-admin is also refused while the system is already frozen.
     set_frozen(app, True)
     login(client, app, "karim")
-    assert client.post("/admin/freeze").status_code == 403
+    assert post(client, "/admin/freeze").status_code == 403
     assert is_frozen(app) is True
 
 
 def test_admin_can_freeze_and_unfreeze(app, client):
     login(client, app, "admin")
 
-    response = client.post("/admin/freeze")
+    response = post(client, "/admin/freeze")
     assert response.status_code == 302
     assert response.headers["Location"].endswith("/")
     assert settings_value(app) == "1"
@@ -145,7 +160,7 @@ def test_admin_can_freeze_and_unfreeze(app, client):
     assert "Unfreeze system" in page
     assert "The system is frozen" in page
 
-    response = client.post("/admin/freeze")
+    response = post(client, "/admin/freeze")
     assert response.status_code == 302
     assert settings_value(app) == "0"
     assert is_frozen(app) is False
@@ -159,7 +174,7 @@ def test_frozen_system_blocks_creating_transfers(app, client):
     set_frozen(app, True)
     login(client, app, "rahim")
 
-    response = client.post("/transfers/new", data={
+    response = post(client, "/transfers/new", data={
         "amount": "150", "recipient": "Amina Trading", "note": "Invoice 7",
     })
     assert response.status_code == 423
@@ -178,7 +193,7 @@ def test_frozen_system_blocks_token_requests(app, client):
     set_frozen(app, True)
 
     login(client, app, "karim")
-    response = client.post(f"/transfers/{transfer_id}/token")
+    response = post(client, f"/transfers/{transfer_id}/token")
     assert response.status_code == 423
     page = response.get_data(as_text=True)
     assert FROZEN_ERROR in page
@@ -192,15 +207,15 @@ def test_frozen_system_blocks_submitting_approvals(app, client):
 
     # Get a valid token before freezing.
     login(client, app, "karim")
-    page = client.post(f"/transfers/{transfer_id}/token").get_data(as_text=True)
+    page = post(client, f"/transfers/{transfer_id}/token").get_data(as_text=True)
     match = re.search(r'<code id="approval-token">([^<]+)</code>', page)
     assert match
     token = match.group(1)
-    client.post("/logout")
+    post(client, "/logout")
 
     set_frozen(app, True)
     login(client, app, "karim")
-    response = client.post(
+    response = post(client, 
         f"/transfers/{transfer_id}/approve", data={"token": token}
     )
     assert response.status_code == 423
@@ -218,12 +233,12 @@ def test_unfreezing_restores_normal_behaviour(app, client):
 
     # Admin can log in and unfreeze while frozen.
     login(client, app, "admin")
-    assert client.post("/admin/freeze").status_code == 302
-    client.post("/logout")
+    assert post(client, "/admin/freeze").status_code == 302
+    post(client, "/logout")
 
     # Creating a transfer works again.
     login(client, app, "rahim")
-    response = client.post("/transfers/new", data={
+    response = post(client, "/transfers/new", data={
         "amount": "75", "recipient": "Amina Trading", "note": "",
     })
     assert response.status_code == 302
@@ -232,14 +247,14 @@ def test_unfreezing_restores_normal_behaviour(app, client):
         transfer_id = get_db().execute(
             "SELECT id FROM transfers ORDER BY id DESC LIMIT 1"
         ).fetchone()["id"]
-    client.post("/logout")
+    post(client, "/logout")
 
     # Token request and approval work again.
     login(client, app, "karim")
-    page = client.post(f"/transfers/{transfer_id}/token").get_data(as_text=True)
+    page = post(client, f"/transfers/{transfer_id}/token").get_data(as_text=True)
     match = re.search(r'<code id="approval-token">([^<]+)</code>', page)
     assert match
-    response = client.post(
+    response = post(client, 
         f"/transfers/{transfer_id}/approve",
         data={"token": match.group(1)},
     )
@@ -251,8 +266,8 @@ def test_unfreezing_restores_normal_behaviour(app, client):
 
 def test_toggling_is_written_to_the_audit_log(app, client):
     login(client, app, "admin")
-    client.post("/admin/freeze")
-    client.post("/admin/freeze")
+    post(client, "/admin/freeze")
+    post(client, "/admin/freeze")
 
     entries = audit_entries(app)
     freeze_rows = [

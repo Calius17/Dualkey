@@ -10,6 +10,21 @@ from transfers import check_can_approve
 PASSWORD = "Demo-pass-123"
 
 
+def csrf_token(client):
+    """Return the client's current CSRF token (creating a session if needed)."""
+    client.get("/login")
+    with client.session_transaction() as sess:
+        return sess["csrf_token"]
+
+
+def post(client, url, data=None, **kwargs):
+    """POST with the session's CSRF token included."""
+    payload = dict(data or {})
+    payload["csrf_token"] = csrf_token(client)
+    return client.post(url, data=payload, **kwargs)
+
+
+
 # --- helpers ---------------------------------------------------------------
 
 def login(client, app, username):
@@ -19,7 +34,7 @@ def login(client, app, username):
             "SELECT totp_secret FROM users WHERE username = ?", (username,)
         ).fetchone()
     code = pyotp.TOTP(row["totp_secret"]).now()
-    return client.post("/login", data={
+    return post(client, "/login", data={
         "username": username, "password": PASSWORD, "totp": code,
     })
 
@@ -80,7 +95,7 @@ def transfer_count(app):
 
 def test_initiator_can_create_transfer(app, client):
     login(client, app, "rahim")
-    response = client.post("/transfers/new", data={
+    response = post(client, "/transfers/new", data={
         "amount": "150.75",
         "recipient": "Amina Trading",
         "note": "Invoice 7",
@@ -100,7 +115,7 @@ def test_initiator_can_create_transfer(app, client):
 @pytest.mark.parametrize("amount", ["0", "-25", "abc", ""])
 def test_invalid_amount_rejected(app, client, amount):
     login(client, app, "rahim")
-    response = client.post("/transfers/new", data={
+    response = post(client, "/transfers/new", data={
         "amount": amount,
         "recipient": "Amina Trading",
         "note": "",
@@ -111,7 +126,7 @@ def test_invalid_amount_rejected(app, client, amount):
 
 def test_empty_recipient_rejected(app, client):
     login(client, app, "rahim")
-    response = client.post("/transfers/new", data={
+    response = post(client, "/transfers/new", data={
         "amount": "10",
         "recipient": "   ",
         "note": "should not be saved",
@@ -123,7 +138,7 @@ def test_empty_recipient_rejected(app, client):
 def test_approver_cannot_create_transfer(app, client):
     login(client, app, "karim")
     assert client.get("/transfers/new").status_code == 403
-    response = client.post("/transfers/new", data={
+    response = post(client, "/transfers/new", data={
         "amount": "10",
         "recipient": "Amina Trading",
         "note": "",
