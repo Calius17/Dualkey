@@ -2,7 +2,7 @@
 
 DualKey is a small two-person approval demo for money transfers, built to defend
 against AI voice-clone fraud (for example, a cloned voice of a boss urgently
-asking an employee to send money). It is a university course project. **All
+asking an employee to send money). **All
 data is synthetic: there is no real money, and no real names, accounts or
 secrets.**
 
